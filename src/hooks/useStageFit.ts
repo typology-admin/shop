@@ -16,7 +16,11 @@ export function useStageFit(items: Item[], zoom: number, anchorYs: number[] = []
   useEffect(() => {
     const onResize = () => setSize(viewport());
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+    };
   }, []);
 
   useEffect(() => {

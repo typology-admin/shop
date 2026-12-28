@@ -1,17 +1,34 @@
 import { Circle, Group, Line, Stage, Layer, Rect } from 'react-konva';
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type Konva from 'konva';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import Konva from 'konva';
 import { DEFAULT_BOARD_COLOR, PUBLIC_BOARD_COPIES } from '../../shared/constants.ts';
 import { useStageFit } from '../hooks/useStageFit.ts';
 import { bandOverlaps, readViewportBand } from '../hooks/useViewportBand.ts';
+import {
+  INITIAL_LOAD_EMPTY_MS,
+  INITIAL_LOAD_SETTLE_MS,
+  INITIAL_LOAD_SNAPSHOT_MS,
+  INITIAL_LOAD_STALL_MS,
+  initialBandSettled,
+  itemIdsFromNearKeys,
+} from '../lib/imageProgress.ts';
 import {
   hitMaskContains,
   peekProductHitMask,
   worldToItemLocal,
 } from '../lib/productHitMask.ts';
+import { stagePixelRatio, viewportStageCssSize } from '../lib/stageCanvas.ts';
 import type { Item, ItemPatch } from '../lib/types.ts';
 import type { GravityWell } from '../lib/wells.ts';
 import { ProductNode } from './ProductNode.tsx';
+
+if (typeof window !== 'undefined') {
+  Konva.pixelRatio = stagePixelRatio(
+    window.innerWidth,
+    window.innerHeight,
+    window.devicePixelRatio || 1,
+  );
+}
 
 export type BoardWell = GravityWell & {
   sectionId: string;
@@ -90,6 +107,23 @@ function sameKeys(a: Set<string>, b: Set<string>): boolean {
   return true;
 }
 
+function allowNativePan(container: HTMLElement) {
+  container.style.touchAction = 'pan-y';
+  const content = container.querySelector('.konvajs-content');
+  if (content instanceof HTMLElement) content.style.touchAction = 'pan-y';
+  for (const canvas of container.querySelectorAll('canvas')) {
+    canvas.style.touchAction = 'pan-y';
+  }
+}
+
+function syncLayerToScroll(layer: Konva.Layer | null, scale: number) {
+  if (!layer || scale <= 0) return;
+  const next = -window.scrollY / scale;
+  if (layer.y() === next) return;
+  layer.y(next);
+  layer.batchDraw();
+}
+
 /** Top-most item under a canvas-space point (shared alpha masks, no Konva hit canvas). */
 function pickItemAt(
   itemsTopFirst: Item[],
@@ -159,8 +193,25 @@ export function Board({
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
 
   const stageRef = useRef<Konva.Stage | null>(null);
+  const layerRef = useRef<Konva.Layer | null>(null);
   const hoverIdRef = useRef<string | null>(null);
   const moveFrameRef = useRef(0);
+  const [initialIds, setInitialIds] = useState<Set<string> | null>(null);
+  const layerY = fit.scale > 0 ? -window.scrollY / fit.scale : 0;
+
+  const itemIdsKey = useMemo(
+    () => items.map((item) => item.id).join('\0'),
+    [items],
+  );
+
+  const stageCss = viewportStageCssSize(fit.stageWidth, fit.viewportHeight);
+  const pixelRatio = stagePixelRatio(
+    stageCss.width,
+    stageCss.height,
+    typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1,
+  );
+
+  const scrollHeight = fit.stageHeight * copies;
 
   const sorted = useMemo(
     () => [...items].sort((a, b) => a.z_index - b.z_index),
@@ -169,10 +220,14 @@ export function Board({
   const topFirst = useMemo(() => [...sorted].reverse(), [sorted]);
 
   const pointerCanvas = useCallback(() => {
+    const layer = layerRef.current;
+    if (layer) return layer.getRelativePointerPosition();
     const stage = stageRef.current;
     if (!stage) return null;
-    return stage.getRelativePointerPosition();
-  }, []);
+    const pos = stage.getRelativePointerPosition();
+    if (!pos || fit.scale <= 0) return null;
+    return { x: pos.x, y: pos.y + window.scrollY / fit.scale };
+  }, [fit.scale]);
 
   const pickAtPointer = useCallback((): Item | null => {
     const pos = pointerCanvas();
@@ -203,6 +258,31 @@ export function Board({
     [mode, pickAtPointer, onSelect],
   );
 
+  // Re-apply after every commit — react-konva resets Layer.y to 0 when the
+  // node re-renders (loadNear / loaded / copy changes) if `y` is not a prop.
+  useLayoutEffect(() => {
+    syncLayerToScroll(layerRef.current, fit.scale);
+  });
+
+  useLayoutEffect(() => {
+    function sync() {
+      syncLayerToScroll(layerRef.current, fit.scale);
+    }
+    sync();
+    window.addEventListener('scroll', sync, { passive: true });
+    return () => window.removeEventListener('scroll', sync);
+  }, [fit.scale, scrollHeight]);
+
+  useLayoutEffect(() => {
+    Konva.pixelRatio = pixelRatio;
+    const stage = stageRef.current;
+    if (!stage) return;
+    allowNativePan(stage.container());
+    for (const layer of stage.getLayers()) {
+      layer.getCanvas().setPixelRatio(pixelRatio);
+    }
+  }, [pixelRatio, stageCss.width, stageCss.height]);
+
   useEffect(() => {
     let frame = 0;
     function applyNearSets(nextLoad: Set<string>, nextRender: Set<string>, defer: boolean) {
@@ -217,6 +297,7 @@ export function Board({
     }
     function refresh(fromScroll = false) {
       frame = 0;
+      syncLayerToScroll(layerRef.current, fit.scale);
       // Always follow the scroll position — forcing copy 0 during first load left a
       // blank board when infinite-scroll/landing placed the viewport in another copy.
       const copiesForMount = visibleCopyIndexes(copies, fit.canvasHeight, fit.scale);
@@ -256,172 +337,195 @@ export function Board({
   }, [copies, fit.canvasHeight, fit.scale, items, initialLoadComplete]);
 
   const handleLoaded = useCallback((id: string, ok: boolean) => {
-    setLoaded((prev) => (prev[id] === ok ? prev : { ...prev, [id]: ok }));
+    setLoaded((prev) => (id in prev ? prev : { ...prev, [id]: ok }));
   }, []);
 
-  const loadedCount = items.filter((item) => loaded[item.id]).length;
-
-  // Progress tracks items currently in the load band (not the whole board).
+  const prevItemIdsKey = useRef(itemIdsKey);
   useEffect(() => {
-    if (initialLoadComplete || items.length === 0) return;
+    if (prevItemIdsKey.current === itemIdsKey) return;
+    prevItemIdsKey.current = itemIdsKey;
+    setInitialIds(null);
+    setLoaded({});
+    setInitialLoadComplete(false);
+  }, [itemIdsKey]);
 
-    const pendingIds = new Set<string>();
-    for (const key of loadNear) {
-      const id = key.slice(key.indexOf(':') + 1);
-      if (id) pendingIds.add(id);
+  // Freeze the visible set only after the landing jump stops changing the band.
+  useEffect(() => {
+    if (initialLoadComplete || items.length === 0 || initialIds) return;
+    const source = renderNear.size > 0 ? renderNear : loadNear;
+    if (source.size === 0) {
+      const timer = window.setTimeout(() => setInitialLoadComplete(true), INITIAL_LOAD_EMPTY_MS);
+      return () => window.clearTimeout(timer);
     }
-    // Empty band (e.g. mid-jump) — don't stick on "Loading images…" forever.
-    if (pendingIds.size === 0) {
-      const timer = setTimeout(() => setInitialLoadComplete(true), 800);
-      return () => clearTimeout(timer);
-    }
+    const snapshot = itemIdsFromNearKeys(source);
+    const timer = window.setTimeout(() => setInitialIds(snapshot), INITIAL_LOAD_SNAPSHOT_MS);
+    return () => window.clearTimeout(timer);
+  }, [items.length, renderNear, loadNear, initialIds, initialLoadComplete]);
 
-    let ready = 0;
-    for (const id of pendingIds) {
-      if (loaded[id]) ready += 1;
+  useEffect(() => {
+    if (initialLoadComplete || !initialIds) return;
+    if (initialBandSettled(initialIds, loaded)) {
+      const timer = window.setTimeout(() => setInitialLoadComplete(true), INITIAL_LOAD_SETTLE_MS);
+      return () => window.clearTimeout(timer);
     }
-    const ratio = ready / pendingIds.size;
-    if (ready >= pendingIds.size || ratio >= 0.85) {
-      const timer = setTimeout(() => setInitialLoadComplete(true), 400);
-      return () => clearTimeout(timer);
-    }
-  }, [items, loaded, loadNear, initialLoadComplete]);
+  }, [initialIds, loaded, initialLoadComplete]);
 
-  const showProgress =
-    items.length > 0 && !initialLoadComplete && loadedCount < items.length;
+  useEffect(() => {
+    if (initialLoadComplete || !initialIds) return;
+    const timer = window.setTimeout(() => setInitialLoadComplete(true), INITIAL_LOAD_STALL_MS);
+    return () => window.clearTimeout(timer);
+  }, [initialIds, initialLoadComplete]);
+
+  const showProgress = items.length > 0 && !initialLoadComplete;
   const showWells = mode === 'admin' && wells.length > 0;
   const canAddAtWell = Boolean(onAddAtWell);
 
   return (
-    <div className="board-scroll" data-loop={copies > 1 ? String(copies) : undefined}>
-      <Stage
-        ref={stageRef}
-        width={fit.stageWidth}
-        height={fit.stageHeight * copies}
-        x={fit.stageX}
-        scaleX={fit.scale}
-        scaleY={fit.scale}
-        onMouseMove={
-          mode === 'public'
-            ? () => {
-                handlePublicPointer('move');
-              }
-            : undefined
-        }
-        onMouseDown={(event) => {
-          if (mode === 'public') {
-            handlePublicPointer('click');
-            return;
-          }
-          if (event.target === event.target.getStage()) onSelect?.(null);
-        }}
-        onTap={(event) => {
-          if (mode === 'public') {
-            handlePublicPointer('click');
-            return;
-          }
-          if (event.target === event.target.getStage()) onSelect?.(null);
-        }}
+    <>
+      <div
+        className="board-stage-port"
+        style={{ height: stageCss.height }}
+        data-css-width={stageCss.width}
+        data-css-height={stageCss.height}
+        data-pixel-ratio={pixelRatio.toFixed(3)}
+        data-layer-y={layerY.toFixed(1)}
+        data-scroll-y={String(Math.round(window.scrollY))}
       >
-        <Layer listening={mode === 'admin'}>
-          <Rect
-            x={0}
-            y={0}
-            width={fit.canvasWidth}
-            height={fit.canvasHeight * copies}
-            fill={backgroundColor}
-            listening={false}
-          />
-          {activeCopies.map((copy) => (
-            <Group key={copy} y={copy * fit.canvasHeight}>
-              {sorted.map((item) => {
-                const key = nodeKey(copy, item.id);
-                return (
-                  <ProductNode
-                    key={key}
-                    item={item}
-                    mode={mode}
-                    selected={selectedId === item.id}
-                    loadNear={loadNear.has(key)}
-                    renderNear={renderNear.has(key)}
-                    stageScale={fit.scale}
-                    onSelect={(id) => onSelect?.(id)}
-                    onCommit={(id, patch) => onCommit?.(id, patch)}
-                    onLoaded={copy === activeCopies[0] ? handleLoaded : undefined}
-                    onDragStartItem={onDragStartItem}
-                    onDragMoveItem={onDragMoveItem}
-                    onDragEndItem={onDragEndItem}
-                  />
-                );
-              })}
-            </Group>
-          ))}
-          {showWells
-            ? wells.map((well) => (
-                <Group key={well.id} x={well.x} y={well.y}>
-                  {[30, 60, 95].map((radius) => (
-                    <Circle
-                      key={radius}
-                      radius={radius}
-                      stroke={well.color}
-                      strokeWidth={1.5}
-                      opacity={0.18}
-                      listening={false}
+        <Stage
+          ref={stageRef}
+          width={stageCss.width}
+          height={stageCss.height}
+          x={fit.stageX}
+          scaleX={fit.scale}
+          scaleY={fit.scale}
+          preventDefault={false}
+          onMouseMove={
+            mode === 'public'
+              ? () => {
+                  handlePublicPointer('move');
+                }
+              : undefined
+          }
+          onMouseDown={(event) => {
+            if (mode === 'public') {
+              handlePublicPointer('click');
+              return;
+            }
+            if (event.target === event.target.getStage()) onSelect?.(null);
+          }}
+          onTap={(event) => {
+            if (mode === 'public') {
+              handlePublicPointer('click');
+              return;
+            }
+            if (event.target === event.target.getStage()) onSelect?.(null);
+          }}
+        >
+          <Layer ref={layerRef} y={layerY} listening={mode === 'admin'}>
+            <Rect
+              x={0}
+              y={0}
+              width={fit.canvasWidth}
+              height={fit.canvasHeight * copies}
+              fill={backgroundColor}
+              listening={false}
+            />
+            {activeCopies.map((copy) => (
+              <Group key={copy} y={copy * fit.canvasHeight}>
+                {sorted.map((item) => {
+                  const key = nodeKey(copy, item.id);
+                  return (
+                    <ProductNode
+                      key={key}
+                      item={item}
+                      mode={mode}
+                      selected={selectedId === item.id}
+                      loadNear={loadNear.has(key)}
+                      renderNear={renderNear.has(key)}
+                      stageScale={fit.scale}
+                      onSelect={(id) => onSelect?.(id)}
+                      onCommit={(id, patch) => onCommit?.(id, patch)}
+                      onLoaded={handleLoaded}
+                      onDragStartItem={onDragStartItem}
+                      onDragMoveItem={onDragMoveItem}
+                      onDragEndItem={onDragEndItem}
                     />
-                  ))}
-                  <Group
-                    listening={canAddAtWell}
-                    onMouseEnter={(event) => {
-                      if (!canAddAtWell) return;
-                      const stage = event.target.getStage();
-                      if (stage) stage.container().style.cursor = 'pointer';
-                    }}
-                    onMouseLeave={(event) => {
-                      const stage = event.target.getStage();
-                      if (stage) stage.container().style.cursor = 'default';
-                    }}
-                    onClick={(event) => {
-                      if (!canAddAtWell) return;
-                      event.cancelBubble = true;
-                      onAddAtWell?.(well.sectionId);
-                    }}
-                    onTap={(event) => {
-                      if (!canAddAtWell) return;
-                      event.cancelBubble = true;
-                      onAddAtWell?.(well.sectionId);
-                    }}
-                  >
-                    <Circle
-                      radius={22}
-                      fill="rgba(236, 236, 236, 0.88)"
-                      stroke="rgba(34, 34, 34, 0.16)"
-                      strokeWidth={1}
-                    />
-                    <Line
-                      points={[-8, 0, 8, 0]}
-                      stroke="#222222"
-                      strokeWidth={2}
-                      lineCap="round"
-                      listening={false}
-                    />
-                    <Line
-                      points={[0, -8, 0, 8]}
-                      stroke="#222222"
-                      strokeWidth={2}
-                      lineCap="round"
-                      listening={false}
-                    />
+                  );
+                })}
+              </Group>
+            ))}
+            {showWells
+              ? wells.map((well) => (
+                  <Group key={well.id} x={well.x} y={well.y}>
+                    {[30, 60, 95].map((radius) => (
+                      <Circle
+                        key={radius}
+                        radius={radius}
+                        stroke={well.color}
+                        strokeWidth={1.5}
+                        opacity={0.18}
+                        listening={false}
+                      />
+                    ))}
+                    <Group
+                      listening={canAddAtWell}
+                      onMouseEnter={(event) => {
+                        if (!canAddAtWell) return;
+                        const stage = event.target.getStage();
+                        if (stage) stage.container().style.cursor = 'pointer';
+                      }}
+                      onMouseLeave={(event) => {
+                        const stage = event.target.getStage();
+                        if (stage) stage.container().style.cursor = 'default';
+                      }}
+                      onClick={(event) => {
+                        if (!canAddAtWell) return;
+                        event.cancelBubble = true;
+                        onAddAtWell?.(well.sectionId);
+                      }}
+                      onTap={(event) => {
+                        if (!canAddAtWell) return;
+                        event.cancelBubble = true;
+                        onAddAtWell?.(well.sectionId);
+                      }}
+                    >
+                      <Circle
+                        radius={22}
+                        fill="rgba(236, 236, 236, 0.88)"
+                        stroke="rgba(34, 34, 34, 0.16)"
+                        strokeWidth={1}
+                      />
+                      <Line
+                        points={[-8, 0, 8, 0]}
+                        stroke="#222222"
+                        strokeWidth={2}
+                        lineCap="round"
+                        listening={false}
+                      />
+                      <Line
+                        points={[0, -8, 0, 8]}
+                        stroke="#222222"
+                        strokeWidth={2}
+                        lineCap="round"
+                        listening={false}
+                      />
+                    </Group>
                   </Group>
-                </Group>
-              ))
-            : null}
-        </Layer>
-      </Stage>
+                ))
+              : null}
+          </Layer>
+        </Stage>
+      </div>
+      <div
+        className="board-scroll"
+        data-loop={copies > 1 ? String(copies) : undefined}
+        style={{ height: scrollHeight }}
+      />
       {showProgress ? (
         <div className="image-progress" aria-live="polite">
           Loading images…
         </div>
       ) : null}
-    </div>
+    </>
   );
 }
