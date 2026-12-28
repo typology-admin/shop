@@ -30,6 +30,36 @@ export type AuthState = {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+/** Dev-only session so layout tests can render the signed-in account bar. */
+function e2ePreviewSession(): { session: Session; profile: Profile } | null {
+  if (!import.meta.env.DEV) return null;
+  if (typeof window === 'undefined') return null;
+  try {
+    if (new URLSearchParams(window.location.search).get('e2eSignedIn') !== '1') return null;
+  } catch {
+    return null;
+  }
+  const user = {
+    id: 'e2e-user',
+    email: 'e2e@example.com',
+    app_metadata: {},
+    user_metadata: {},
+    aud: 'authenticated',
+    created_at: new Date().toISOString(),
+  } as User;
+  return {
+    session: {
+      access_token: 'e2e',
+      refresh_token: 'e2e',
+      expires_in: 3600,
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      token_type: 'bearer',
+      user,
+    } as Session,
+    profile: { id: user.id, username: 'e2e', display_name: 'E2E' },
+  };
+}
+
 async function resolveAdmin(user: User | null): Promise<boolean> {
   if (!user) return false;
   if (isAdmin(user)) return true;
@@ -82,6 +112,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isLocal = !hasSupabaseConfig();
 
   useEffect(() => {
+    const preview = e2ePreviewSession();
+    if (preview) {
+      setSession(preview.session);
+      setUser(preview.session.user);
+      setEmail(preview.session.user.email ?? null);
+      setProfile(preview.profile);
+      setAdmin(false);
+      setReady(true);
+      return;
+    }
+
     const supabase = getSupabase();
     if (!supabase) {
       const localEmail = localSessionEmail();

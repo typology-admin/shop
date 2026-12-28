@@ -11,6 +11,7 @@
   --bar-h: 48px;
   --panel-w: 280px;
   --panel-rail-w: 48px;
+  --scroll-rail-top: 72px;
   --font-ui: "SF Pro Text", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
   --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
@@ -552,6 +553,17 @@ select:focus-visible,
 .admin-bar-extras .chrome-contact,
 .admin-bar-extras .chrome-search-toggle,
 .admin-bar-extras .chrome-pill {
+  position: relative;
+}
+
+.account-bar {
+  flex-wrap: nowrap;
+}
+
+.account-chrome-menu {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   position: relative;
 }
 
@@ -1101,12 +1113,16 @@ select:focus-visible,
 
 .scroll-rail {
   position: fixed;
-  top: 72px;
+  top: var(--scroll-rail-top, 72px);
   right: 0;
   bottom: 24px;
   width: 132px;
-  z-index: 34;
+  z-index: 20;
   pointer-events: none;
+}
+
+body.has-account-bar .scroll-rail {
+  top: calc(var(--bar-h) + 24px);
 }
 
 .scroll-rail-hit {
@@ -1422,6 +1438,43 @@ select:focus-visible,
 
   .admin-bar-meta {
     display: none;
+  }
+
+  :root {
+    --scroll-rail-top: 108px;
+  }
+
+  body.has-account-bar .scroll-rail {
+    top: calc(var(--bar-h) + 36px);
+  }
+
+  .account-bar {
+    height: var(--bar-h);
+    min-height: var(--bar-h);
+    padding: 8px 10px;
+  }
+
+  .account-bar .admin-bar-brand {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .account-bar .admin-tabs {
+    flex-shrink: 0;
+  }
+
+  .account-bar .admin-tabs a {
+    padding: 0 10px;
+  }
+
+  .account-bar .admin-bar-actions {
+    flex-shrink: 0;
+  }
+
+  .account-bar .chrome-menu-toggle {
+    width: 32px;
+    height: 32px;
   }
 }
 

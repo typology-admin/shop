@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { MOBILE_BREAKPOINT } from '../../shared/constants.ts';
+import { useMediaQuery } from '../hooks/useMediaQuery.ts';
 import { useHeaderChromeHostSetter } from './HeaderChrome.tsx';
 
 type Props = {
@@ -24,6 +26,14 @@ function IconAccount() {
   );
 }
 
+function MenuIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+      <path strokeLinecap="round" strokeWidth={2} d="M5 7h14M5 12h14M5 17h14" />
+    </svg>
+  );
+}
+
 export function AccountBar({
   email,
   username = null,
@@ -33,10 +43,14 @@ export function AccountBar({
 }: Props) {
   const location = useLocation();
   const setHost = useHeaderChromeHostSetter();
+  const isMobile = useMediaQuery(`(max-width: ${MOBILE_BREAKPOINT}px)`);
   const extrasRef = useRef<HTMLDivElement>(null);
+  const chromeMenuRef = useRef<HTMLDivElement>(null);
+  const [chromeOpen, setChromeOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const chromeMenuId = useId();
   const label = (displayName || username || email || 'account').trim();
   const publicPath = username ? `/u/${username}` : null;
 
@@ -48,15 +62,27 @@ export function AccountBar({
 
   useEffect(() => {
     setMenuOpen(false);
+    setChromeOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!isMobile) setChromeOpen(false);
+  }, [isMobile]);
+
+  useEffect(() => {
+    if (!menuOpen && !chromeOpen) return;
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') setMenuOpen(false);
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        setChromeOpen(false);
+      }
     }
     function onPointer(event: MouseEvent) {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target)) return;
+      if (chromeMenuRef.current?.contains(target)) return;
+      setMenuOpen(false);
+      setChromeOpen(false);
     }
     window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onPointer);
@@ -64,10 +90,10 @@ export function AccountBar({
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('mousedown', onPointer);
     };
-  }, [menuOpen]);
+  }, [menuOpen, chromeOpen]);
 
   return (
-    <header className="admin-bar">
+    <header className="admin-bar account-bar">
       <Link className="admin-bar-brand" to="/">
         typology network
       </Link>
@@ -80,7 +106,26 @@ export function AccountBar({
         </NavLink>
       </nav>
       <div className="admin-bar-actions">
-        <div className="admin-bar-extras" ref={extrasRef} />
+        <div className="account-chrome-menu" ref={chromeMenuRef}>
+          <button
+            type="button"
+            className={`chrome-search-toggle chrome-menu-toggle${chromeOpen ? ' is-open' : ''}`}
+            aria-label={chromeOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={chromeOpen}
+            aria-controls={chromeMenuId}
+            onClick={() => {
+              setMenuOpen(false);
+              setChromeOpen((open) => !open);
+            }}
+          >
+            <MenuIcon />
+          </button>
+          <div
+            className={`admin-bar-extras${chromeOpen ? ' is-open' : ''}`}
+            id={chromeMenuId}
+            ref={extrasRef}
+          />
+        </div>
         {signedIn && onSignOut ? (
           <div className="account-menu" ref={menuRef}>
             <button
@@ -89,7 +134,10 @@ export function AccountBar({
               aria-label="Account menu"
               aria-expanded={menuOpen}
               aria-controls={menuId}
-              onClick={() => setMenuOpen((open) => !open)}
+              onClick={() => {
+                setChromeOpen(false);
+                setMenuOpen((open) => !open);
+              }}
             >
               <IconAccount />
             </button>

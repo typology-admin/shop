@@ -36,7 +36,7 @@ body.has-account-bar .site-chrome:not(.is-docked) {
   gap: 10px;
 }
 
-.chrome-menu-toggle {
+.chrome-search-toggle.chrome-menu-toggle {
   display: none;
 }
 
@@ -550,11 +550,12 @@ body.has-account-bar .site-chrome:not(.is-docked) {
     top: calc(var(--bar-h) + 8px);
   }
 
-  .chrome-menu-toggle {
+  .chrome-search-toggle.chrome-menu-toggle {
     display: inline-flex;
   }
 
-  .chrome-actions {
+  .chrome-actions,
+  .account-bar .admin-bar-extras {
     display: none;
     position: absolute;
     top: calc(100% + 8px);
@@ -569,9 +570,12 @@ body.has-account-bar .site-chrome:not(.is-docked) {
     box-shadow: 0 12px 40px rgba(34, 34, 34, 0.1);
     backdrop-filter: blur(32px) saturate(1.5);
     -webkit-backdrop-filter: blur(32px) saturate(1.5);
+    max-height: calc(100dvh - 64px);
+    overflow: auto;
   }
 
-  .chrome-actions.is-open {
+  .chrome-actions.is-open,
+  .account-bar .admin-bar-extras.is-open {
     display: flex;
   }
 
@@ -579,8 +583,12 @@ body.has-account-bar .site-chrome:not(.is-docked) {
     width: min(220px, calc(100vw - 48px));
   }
 
-  .chrome-about-menu,
-  .chrome-search-results {
-    right: 0;
+  .chrome-actions .chrome-about-menu,
+  .chrome-actions .chrome-search-results,
+  .account-bar .admin-bar-extras .chrome-about-menu,
+  .account-bar .admin-bar-extras .chrome-search-results {
+    position: static;
+    right: auto;
+    width: min(280px, calc(100vw - 48px));
   }
 }

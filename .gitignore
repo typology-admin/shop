@@ -20,6 +20,12 @@ dist-ssr
 .dev.vars
 .dev.vars.*
 
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
 # Local upload fallback used by Vite when R2 is not configured
 public/dev-uploads/*
 !public/dev-uploads/.gitkeep

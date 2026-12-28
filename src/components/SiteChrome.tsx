@@ -61,6 +61,11 @@ export function SiteChrome({
   const navigate = useNavigate();
   const auth = useAuth();
   const signedIn = Boolean(auth.session);
+  const showSignIn =
+    !auth.isLocal ||
+    (import.meta.env.DEV &&
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('e2eSignIn') === '1');
   const { settings } = useSiteSettings();
   const isMobile = useMediaQuery(`(max-width: ${MOBILE_BREAKPOINT}px)`);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -89,7 +94,7 @@ export function SiteChrome({
     function onPointer(event: MouseEvent) {
       const target = event.target as Node;
       if (wrapRef.current?.contains(target)) return;
-      if ((target as Element).closest?.('.admin-bar-extras')) return;
+      if ((target as Element).closest?.('.admin-bar-extras, .account-chrome-menu')) return;
       setSearchOpen(false);
       setAboutOpen(false);
       setMenuOpen(false);
@@ -328,7 +333,7 @@ export function SiteChrome({
             </Link>
           ) : null}
           {aboutControl}
-          {!auth.isLocal ? (
+          {showSignIn ? (
             <Link className="chrome-pill" to="/login">
               sign in
             </Link>
