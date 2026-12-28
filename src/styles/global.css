@@ -123,15 +123,37 @@ select:focus-visible,
 
 .board-scroll {
   width: 100%;
+  /* Spacer only — the viewport stage is a fixed sibling. An opaque
+     background here would cover the canvas (painted later in tree order). */
+  background: transparent;
+  min-height: 100vh;
+  pointer-events: none;
+}
+
+.board-stage-port {
+  /* Viewport-sized Konva host. Sibling of .board-scroll (not a child) so
+     `filter` on the spacer during modals does not turn `fixed` into `absolute`.
+     `html { overflow-x: hidden }` also disables `sticky` on iOS Safari. */
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  overflow: hidden;
+  z-index: 1;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08), transparent 180px),
     var(--board);
-  min-height: 100vh;
 }
 
-.board-scroll .konvajs-content {
+.board-scroll .konvajs-content,
+.board-stage-port .konvajs-content {
   display: block;
   margin: 0 auto;
+  touch-action: pan-y;
+}
+
+.board-stage-port canvas {
+  touch-action: pan-y;
 }
 
 .loading-screen,
@@ -1426,16 +1448,19 @@ select:focus-visible,
 }
 
 html.chrome-overlay-open .board-scroll,
+html.chrome-overlay-open .board-stage-port,
 html.chrome-overlay-open .scroll-rail,
 html.chrome-overlay-open .shop-footer {
   filter: blur(28px);
 }
 
 html.item-modal-open .board-scroll,
+html.item-modal-open .board-stage-port,
 html.item-modal-open .site-chrome,
 html.item-modal-open .scroll-rail,
 html.item-modal-open .shop-footer,
 html.account-modal-open .board-scroll,
+html.account-modal-open .board-stage-port,
 html.account-modal-open .admin-bar,
 html.account-modal-open .account-wrap,
 html.account-modal-open .user-board-chrome,
