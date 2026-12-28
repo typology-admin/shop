@@ -60,6 +60,9 @@ test.describe('chrome layout', () => {
     const about = page.locator('.chrome-about-menu');
     await expect(about).toBeVisible();
     await expect(about).toHaveCSS('position', 'static');
+    await expect(about).toHaveCSS('text-align', 'left');
+    await expect(about.locator('p').first()).toHaveCSS('text-align', 'left');
+    await expect(about.locator('.chrome-about-legal')).toHaveCSS('text-align', 'left');
 
     const aboutBox = await box(about);
     const actionsBox = await box(actions);

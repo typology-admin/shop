@@ -115,6 +115,7 @@ body.has-account-bar .site-chrome:not(.is-docked) {
   padding: 14px 14px 12px;
   display: grid;
   gap: 12px;
+  text-align: left;
 }
 
 .chrome-about-menu p {
@@ -122,6 +123,7 @@ body.has-account-bar .site-chrome:not(.is-docked) {
   font-size: 12px;
   line-height: 1.45;
   color: var(--ink);
+  text-align: left;
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
